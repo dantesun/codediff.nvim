@@ -156,6 +156,11 @@ end
 local function load_real_file(file_path)
   local bufnr = vim.fn.bufadd(file_path)
   local loaded = vim.api.nvim_buf_is_loaded(bufnr)
+  if not loaded then
+    -- Preview loading happens in a scheduled callback; an existing swap file
+    -- from another Neovim would raise E325 without a chance to answer the prompt.
+    vim.bo[bufnr].swapfile = false
+  end
   vim.fn.bufload(bufnr)
   if not loaded then
     vim.bo[bufnr].modified = false
