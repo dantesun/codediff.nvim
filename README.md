@@ -222,13 +222,15 @@ Both methods automatically place the library in the plugin root directory.
 
     -- History panel configuration (for :CodeDiff history)
     history = {
-      position = "bottom",  -- "left" or "bottom" (default: bottom)
+      position = "bottom",  -- "left", "top", or "bottom" (top/bottom are full-width horizontal; default: bottom)
       width = 40,           -- Width when position is "left" (columns)
-      height = 15,          -- Height when position is "bottom" (lines)
+      height = 15,          -- Height when position is "top" or "bottom" (lines)
       initial_focus = "history",  -- Initial focus: "history", "original", or "modified"
       view_mode = "list",   -- "list" or "tree" for files under commits
+      row_style = "single", -- "single" (chips + right-aligned columns) or "card" (subject + metadata line)
+      icons = "unicode",    -- "unicode" (⎇ ⚑ ⑂ ▤), "emoji", or "none"
       date_format = "%ar",  -- Commit date rendering: "%ar" (default, relative), "%ai" (ISO), "%ad" (git default), or any strftime string (e.g. "%Y/%m/%d %H:%M:%S")
-      show_merges = false,  -- Include merge commits in history (marked with M); false hides them
+      show_merges = false,  -- Include merge commits in history (marked with a merge badge); false hides them
       limit = 100,          -- Maximum commits shown when no range is given
     },
 
@@ -280,6 +282,7 @@ Both methods automatically place the library in the plugin root directory.
       history = {
         select = "<CR>",    -- Select commit/file or toggle expand
         detail = "K",       -- Show full commit details (metadata, message, files)
+        filter = "/",       -- Filter commits by subject, author, hash or refs
         toggle_view_mode = "i",  -- Toggle between 'list' and 'tree' views
         refresh = "R",      -- Refresh history (re-fetch commits)
         -- Fold keymaps (Vim-style, apply to directory nodes only)
@@ -572,9 +575,11 @@ The Explorer lists files as Added (A), Deleted (D), or Modified (M). Select a fi
 
 ### Review History
 
-By default, history shows the latest 100 non-merge commits. Commit rows are width-aware: the subject comes first and the date is right-aligned; refs, short hash, change stats, file count and author are added as the panel gets wider (a narrow left panel keeps the subject, refs, short hash and a compact date such as `2d`). Titles note when the commit cap was reached or merges are hidden. Set `history.show_merges = true` to include merge commits (marked `M`) and `history.limit` to change the cap.
+By default, history shows the latest 100 non-merge commits. Commit rows are width-aware: refs and merge badges use tinted chips, `history.icons` picks the icon set (single-width Unicode `⎇ ⚑ ⑂ ▤` by default, `emoji`, or `none`), and metadata sits in right-aligned columns on wide panels (hash, `+ins -del`, file count icon, author initials) with the date at the right edge. Narrow panels drop the hash, stats, file count and author to give the subject more room; the hash stays available in the `K` detail popup and on `y`. Multi-author repositories show two-letter initials chips on wide panels; single-author repositories omit the author column entirely. `history.row_style = "card"` puts the subject on its own line with the metadata line below. Titles note when the commit cap was reached or merges are hidden. Set `history.show_merges = true` to include merge commits and `history.limit` to change the cap.
 
-Press `K` on a commit (or one of its files) to open a detail popup with the full hash and refs, author/committer and dates, parents, message body, stats and changed files; `q` closes it and `y` yanks the full hash. Expand a commit to see its changed files, then select a file to compare the commit with its parent.
+Horizontal layouts (`history.position = "top"` or `"bottom"`) default to inline diffs while an explicit `diff.layout` still wins; `history.position = "left"` keeps a vertical side panel. Press `t` to toggle the current diff layout at any time.
+
+Press `K` on a commit (or one of its files) to open a detail popup with the full hash and refs, author/committer and dates, parents, message body, stats and changed files; `q` closes it, `y` yanks the full hash and `[` / `]` step to the previous / next commit without leaving the popup. Press `/` in the panel to filter commits by subject, author, hash or refs (whitespace-separated terms are ANDed, case-insensitive; an empty query clears the filter). The active filter stays across refreshes and shows `matched of total` plus a recovery hint when nothing matches. Expand a commit to see its changed files, then select a file to compare the commit with its parent.
 
 ```vim
 " Open recent history

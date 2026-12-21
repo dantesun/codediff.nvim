@@ -251,32 +251,46 @@ function Tree:render()
   local lines = {}
   local line_highlights = {} -- [line_idx] = { {col_start, col_end, hl_group}, ... }
 
-  for i, node in ipairs(visible_nodes) do
-    node._line = i
-    self._line_to_node[i] = node
-
-    if self._prepare_node then
-      local line_obj = self._prepare_node(node)
-      if line_obj and line_obj._segments then
-        lines[i] = line_obj:content()
-        -- Collect highlight segments
-        local hl_entries = {}
-        local col = 0
-        for _, seg in ipairs(line_obj._segments) do
-          if seg.hl and seg.hl ~= "" and #seg.text > 0 then
-            hl_entries[#hl_entries + 1] = { col, col + #seg.text, seg.hl }
-          end
-          col = col + #seg.text
-        end
-        if #hl_entries > 0 then
-          line_highlights[i] = hl_entries
-        end
-      else
-        lines[i] = node.text or ""
+  local function append_segments(segments)
+    local index = #lines + 1
+    local parts = {}
+    local hl_entries = {}
+    local col = 0
+    for _, seg in ipairs(segments) do
+      local text = seg.text or ""
+      parts[#parts + 1] = text
+      if seg.hl and seg.hl ~= "" and #text > 0 then
+        hl_entries[#hl_entries + 1] = { col, col + #text, seg.hl }
       end
-    else
-      lines[i] = node.text or ""
+      col = col + #text
     end
+    lines[index] = table.concat(parts)
+    if #hl_entries > 0 then
+      line_highlights[index] = hl_entries
+    end
+    return index
+  end
+
+  for _, node in ipairs(visible_nodes) do
+    local first_line
+    local line_obj = self._prepare_node and self._prepare_node(node) or nil
+    if line_obj and line_obj._rows then
+      for _, row in ipairs(line_obj._rows) do
+        local index = append_segments(row._segments or {})
+        self._line_to_node[index] = node
+        first_line = first_line or index
+      end
+    elseif line_obj and line_obj._segments then
+      local index = append_segments(line_obj._segments)
+      self._line_to_node[index] = node
+      first_line = index
+    else
+      local index = #lines + 1
+      lines[index] = node.text or ""
+      self._line_to_node[index] = node
+      first_line = index
+    end
+    node._line = first_line
   end
 
   -- Save and clear readonly/modifiable to avoid W10 warning

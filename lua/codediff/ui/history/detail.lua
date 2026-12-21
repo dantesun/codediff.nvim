@@ -116,14 +116,25 @@ function M.build_lines(detail, files, stats)
   local deletions = (stats and stats.deletions) or 0
   local changed = (stats and (stats.files_changed or stats.file_count)) or #(files or {})
   if changed > 0 or insertions > 0 or deletions > 0 then
-    local parts = {}
+    local segs = { { label("Stats:"), "Comment" } }
     if changed > 0 then
-      parts[#parts + 1] = changed .. (changed == 1 and " file changed" or " files changed")
+      segs[#segs + 1] = { changed .. (changed == 1 and " file changed" or " files changed"), "Normal" }
     end
     if insertions > 0 or deletions > 0 then
-      parts[#parts + 1] = "+" .. insertions .. " -" .. deletions
+      if changed > 0 then
+        segs[#segs + 1] = { ", ", "Normal" }
+      end
+      if insertions > 0 then
+        segs[#segs + 1] = { "+" .. insertions, "DiagnosticOk" }
+        if deletions > 0 then
+          segs[#segs + 1] = { " ", "Normal" }
+        end
+      end
+      if deletions > 0 then
+        segs[#segs + 1] = { "-" .. deletions, "DiagnosticError" }
+      end
     end
-    add_line({ { label("Stats:"), "Comment" }, { table.concat(parts, ", "), "Normal" } })
+    add_line(segs)
   end
 
   if files and #files > 0 then
@@ -218,36 +229,109 @@ local function load_detail(history, node, done)
   end
 end
 
-local function close(history)
-  if history.detail_win and vim.api.nvim_win_is_valid(history.detail_win) then
-    pcall(vim.api.nvim_win_close, history.detail_win, true)
-  end
+local DETAIL_NS = "codediff-history-detail"
+
+local function reset_detail(history)
   history.detail_win = nil
+  history.detail_buf = nil
   history.detail_hash = nil
+  history.detail_meta = nil
+  history.detail_loading = nil
+  history.detail_token = (history.detail_token or 0) + 1
 end
 
-local function show(history, node, result)
-  close(history)
-  local detail = result.detail
-  local lines, highlights = M.build_lines(detail, result.files or {}, node.data)
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].filetype = "codediff-history-detail"
+local function close(history)
+  local win = history.detail_win
+  reset_detail(history)
+  if win and vim.api.nvim_win_is_valid(win) then
+    pcall(vim.api.nvim_win_close, win, true)
+  end
+end
+
+local function write_content(buf, lines, highlights)
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  local ns = vim.api.nvim_create_namespace("codediff-history-detail")
+  local ns = vim.api.nvim_create_namespace(DETAIL_NS)
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   for i, entries in ipairs(highlights) do
     for _, entry in ipairs(entries) do
       pcall(vim.api.nvim_buf_set_extmark, buf, ns, i - 1, entry[1], { end_col = entry[2], hl_group = entry[3] })
     end
   end
   vim.bo[buf].modifiable = false
-  vim.bo[buf].bufhidden = "wipe"
+end
+
+local show
+local open_node
+
+local function navigate(history, direction)
+  local nodes = {}
+  for _, node in ipairs(history.tree and history.tree:get_nodes() or {}) do
+    if node.data and node.data.type == "commit" then
+      nodes[#nodes + 1] = node
+    end
+  end
+  if #nodes == 0 then
+    return
+  end
+  local index = 0
+  for i, node in ipairs(nodes) do
+    if node.data.hash == history.detail_hash then
+      index = i
+      break
+    end
+  end
+  if index == 0 then
+    index = direction > 0 and 0 or (#nodes + 1)
+  end
+  local target = index + direction
+  if target < 1 or target > #nodes then
+    vim.notify(direction > 0 and "Last commit" or "First commit", vim.log.levels.INFO)
+    return
+  end
+  open_node(history, nodes[target])
+end
+
+show = function(history, node, result)
+  local detail = result.detail
+  local lines, highlights = M.build_lines(detail, result.files or {}, node.data)
+  local short = detail.short_hash or short_hash(detail.hash)
+  local reuse_win, reuse_buf
+  if
+    history.detail_win
+    and vim.api.nvim_win_is_valid(history.detail_win)
+    and history.detail_buf
+    and vim.api.nvim_buf_is_valid(history.detail_buf)
+  then
+    reuse_win, reuse_buf = history.detail_win, history.detail_buf
+  end
+
+  local buf
+  if reuse_buf then
+    buf = reuse_buf
+    write_content(buf, lines, highlights)
+  else
+    buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[buf].filetype = "codediff-history-detail"
+    vim.bo[buf].bufhidden = "wipe"
+    write_content(buf, lines, highlights)
+  end
+
+  history.detail_buf = buf
+  history.detail_hash = node.data.hash
+  history.detail_meta = { hash = detail.hash or node.data.hash, short = short }
+
+  if reuse_win then
+    vim.api.nvim_set_current_win(reuse_win)
+    pcall(vim.api.nvim_win_set_cursor, reuse_win, { 1, 0 })
+    pcall(vim.fn.winrestview, { topline = 1, lnum = 1, col = 0, leftcol = 0, curswant = 0 })
+    return
+  end
 
   local max_w = math.min(110, math.max(40, vim.o.columns - 8))
   local max_h = math.max(5, math.min(#lines, vim.o.lines - 6))
   local row = math.max(1, math.floor((vim.o.lines - max_h) / 2) - 1)
   local col = math.max(0, math.floor((vim.o.columns - max_w) / 2))
-  local short = detail.short_hash or short_hash(detail.hash)
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
     width = max_w,
@@ -255,9 +339,9 @@ local function show(history, node, result)
     row = row,
     col = col,
     border = "rounded",
-    title = " Commit " .. short .. " ",
+    title = " Commit details ",
     title_pos = "center",
-    footer = " q close · y yank hash ",
+    footer = " q close · y yank · [ ] commit ",
     footer_pos = "center",
   })
   vim.wo[win].wrap = true
@@ -266,31 +350,58 @@ local function show(history, node, result)
   vim.wo[win].cursorline = false
   vim.wo[win].signcolumn = "no"
 
-  local function close_win()
-    if vim.api.nvim_win_is_valid(win) then
-      pcall(vim.api.nvim_win_close, win, true)
-    end
-  end
-  vim.keymap.set("n", "q", close_win, { buffer = buf, silent = true, desc = "Close commit details" })
-  vim.keymap.set("n", "<Esc>", close_win, { buffer = buf, silent = true, desc = "Close commit details" })
+  vim.keymap.set("n", "q", function()
+    close(history)
+  end, { buffer = buf, silent = true, desc = "Close commit details" })
+  vim.keymap.set("n", "<Esc>", function()
+    close(history)
+  end, { buffer = buf, silent = true, desc = "Close commit details" })
   vim.keymap.set("n", "y", function()
-    local hash = detail.hash or node.data.hash
-    vim.fn.setreg('"', hash)
-    vim.notify("Yanked commit " .. short, vim.log.levels.INFO)
+    local meta = history.detail_meta
+    if not meta then
+      return
+    end
+    vim.fn.setreg('"', meta.hash)
+    vim.notify("Yanked commit " .. meta.short, vim.log.levels.INFO)
   end, { buffer = buf, silent = true, desc = "Yank full commit hash" })
+  vim.keymap.set("n", "]", function()
+    navigate(history, 1)
+  end, { buffer = buf, silent = true, desc = "Next commit details" })
+  vim.keymap.set("n", "[", function()
+    navigate(history, -1)
+  end, { buffer = buf, silent = true, desc = "Previous commit details" })
 
   history.detail_win = win
-  history.detail_hash = node.data.hash
   vim.api.nvim_create_autocmd("WinClosed", {
     pattern = tostring(win),
     once = true,
     callback = function()
       if history.detail_win == win then
-        history.detail_win = nil
-        history.detail_hash = nil
+        reset_detail(history)
       end
     end,
   })
+end
+
+open_node = function(history, node)
+  local hash = node.data.hash
+  if history.detail_loading == hash then
+    return
+  end
+  local token = (history.detail_token or 0) + 1
+  history.detail_token = token
+  history.detail_loading = hash
+  load_detail(history, node, function(err, result)
+    if history.detail_token ~= token then
+      return
+    end
+    history.detail_loading = nil
+    if err then
+      vim.notify("Failed to load commit details: " .. tostring(err), vim.log.levels.ERROR)
+      return
+    end
+    show(history, node, result)
+  end)
 end
 
 --- Open the detail popup for the commit under the cursor (or toggle it).
@@ -312,15 +423,7 @@ function M.toggle(history)
   if history.detail_loading == hash then
     return
   end
-  history.detail_loading = hash
-  load_detail(history, node, function(err, result)
-    history.detail_loading = nil
-    if err then
-      vim.notify("Failed to load commit details: " .. tostring(err), vim.log.levels.ERROR)
-      return
-    end
-    show(history, node, result)
-  end)
+  open_node(history, node)
 end
 
 --- Close the detail popup if it is open.

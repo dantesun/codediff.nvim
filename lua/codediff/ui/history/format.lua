@@ -159,4 +159,119 @@ function M.absolute_date(timestamp)
   return os.date("%Y-%m-%d %H:%M:%S %z", ts)
 end
 
+-- Icon sets for history rows. Unicode uses single-width text glyphs; emoji
+-- occupy two cells and must participate in width budgeting like any other
+-- character; none keeps the merge marker as a letter.
+local ICONS = {
+  unicode = { branch = "⎇", tag = "⚑", merge = "⑂", files = "▤", author = nil },
+  emoji = { branch = "🌿", tag = "🏷", merge = "🔀", files = "📄", author = "👤" },
+  none = { branch = nil, tag = nil, merge = nil, files = nil, author = nil },
+}
+
+---@param mode? string
+---@return table
+function M.icons(mode)
+  return ICONS[mode] or ICONS.unicode
+end
+
+--- Short author initials for chips (two characters, uppercase).
+---@param name? string
+---@return string
+function M.initials(name)
+  if not name or name == "" then
+    return ""
+  end
+  local words = {}
+  for word in name:gmatch("%S+") do
+    words[#words + 1] = word
+    if #words == 2 then
+      break
+    end
+  end
+  local text
+  if #words >= 2 then
+    text = vim.fn.strcharpart(words[1], 0, 1) .. vim.fn.strcharpart(words[2], 0, 1)
+  else
+    text = vim.fn.strcharpart(words[1] or name, 0, 2)
+  end
+  return text:upper()
+end
+
+--- Deterministic color slot (1..6) for an author name.
+---@param name? string
+---@return integer
+function M.author_slot(name)
+  local value = (name or ""):lower()
+  local hash = 0
+  for i = 1, #value do
+    hash = (hash * 31 + value:byte(i)) % 6
+  end
+  return hash + 1
+end
+
+--- Blend a foreground color toward a background color (0 = bg, 1 = fg).
+---@param foreground? integer
+---@param background? integer
+---@param ratio? number
+---@return integer|nil
+function M.mix_color(foreground, background, ratio)
+  if type(foreground) ~= "number" or type(background) ~= "number" then
+    return nil
+  end
+  ratio = ratio or 0.2
+  local fr = math.floor(foreground / 65536) % 256
+  local fg = math.floor(foreground / 256) % 256
+  local fb = foreground % 256
+  local br = math.floor(background / 65536) % 256
+  local bg = math.floor(background / 256) % 256
+  local bb = background % 256
+  local r = math.floor(br + (fr - br) * ratio + 0.5)
+  local g = math.floor(bg + (fg - bg) * ratio + 0.5)
+  local b = math.floor(bb + (fb - bb) * ratio + 0.5)
+  return r * 65536 + g * 256 + b
+end
+
+local function commit_haystack(commit)
+  return table.concat({
+    commit.subject or "",
+    commit.author or "",
+    commit.author_email or "",
+    commit.committer_name or "",
+    commit.hash or "",
+    commit.short_hash or "",
+    commit.ref_names or "",
+  }, "\n"):lower()
+end
+
+--- Filter commits by whitespace-separated, case-insensitive terms (AND).
+--- Terms match against subject, authors, hash and ref decorations.
+---@param commits table[]
+---@param query? string
+---@return table[] visible
+function M.filter_commits(commits, query)
+  query = vim.trim(query or "")
+  if query == "" then
+    return commits
+  end
+  local terms = vim.split(query:lower(), "%s+", { trimempty = true })
+  if #terms == 0 then
+    return commits
+  end
+  local matched = {}
+  for _, commit in ipairs(commits) do
+    local haystack = commit_haystack(commit)
+    local keep = true
+    for _, term in ipairs(terms) do
+      if not haystack:find(term, 1, true) then
+        keep = false
+        break
+      end
+    end
+    if keep then
+      matched[#matched + 1] = commit
+    end
+  end
+  return matched
+end
+
 return M

@@ -60,6 +60,14 @@ describe("history detail popup content", function()
     assert.is_nil(text:find("Committer:", 1, true))
     assert.is_not_nil(highlights[1][1][3], "subject is highlighted")
     assert.equals("Title", highlights[1][1][3])
+    local used_hl = {}
+    for _, entries in ipairs(highlights) do
+      for _, entry in ipairs(entries) do
+        used_hl[entry[3]] = true
+      end
+    end
+    assert.is_true(used_hl.DiagnosticOk, "insertions should be highlighted green")
+    assert.is_true(used_hl.DiagnosticError, "deletions should be highlighted red")
   end)
 
   it("shows committer details only when the committer differs", function()

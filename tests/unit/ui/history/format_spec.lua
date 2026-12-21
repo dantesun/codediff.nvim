@@ -83,4 +83,88 @@ describe("history display formatting", function()
       assert.is_nil(fmt.compact_relative(nil, now))
     end)
   end)
+
+  describe("filter_commits", function()
+    local commits = {
+      {
+        subject = "feat: add filter",
+        author = "Jane Dev",
+        author_email = "jane@example.com",
+        hash = "aaa1111111111111",
+        short_hash = "aaa11111",
+        ref_names = "HEAD -> main",
+      },
+      {
+        subject = "fix: history row",
+        author = "Rob",
+        author_email = "rob@example.com",
+        hash = "bbb2222222222222",
+        short_hash = "bbb22222",
+        ref_names = "tag: v1.0",
+      },
+      {
+        subject = "docs: readme",
+        author = "Jane Dev",
+        author_email = "jane@example.com",
+        hash = "ccc3333333333333",
+        short_hash = "ccc33333",
+      },
+    }
+
+    it("returns all commits for an empty query", function()
+      assert.equals(commits, fmt.filter_commits(commits, ""))
+      assert.equals(commits, fmt.filter_commits(commits, "   "))
+      assert.equals(commits, fmt.filter_commits(commits, nil))
+    end)
+
+    it("matches the subject case-insensitively", function()
+      local rows = fmt.filter_commits(commits, "FIX")
+      assert.equals(1, #rows)
+      assert.equals("fix: history row", rows[1].subject)
+    end)
+
+    it("requires every whitespace-separated term", function()
+      assert.equals(1, #fmt.filter_commits(commits, "jane feat"))
+      assert.equals(0, #fmt.filter_commits(commits, "jane fix"))
+    end)
+
+    it("matches author, hash and ref decorations", function()
+      assert.equals(2, #fmt.filter_commits(commits, "jane"))
+      assert.equals(1, #fmt.filter_commits(commits, "bbb222"))
+      assert.equals(1, #fmt.filter_commits(commits, "v1.0"))
+      assert.equals(1, #fmt.filter_commits(commits, "head"))
+    end)
+  end)
+
+  describe("icons and author chips", function()
+    it("exposes unicode, emoji and none icon sets", function()
+      assert.equals("⎇", fmt.icons("unicode").branch)
+      assert.equals("⚑", fmt.icons("unicode").tag)
+      assert.equals("⑂", fmt.icons("unicode").merge)
+      assert.equals("▤", fmt.icons("unicode").files)
+      assert.equals("🌿", fmt.icons("emoji").branch)
+      assert.equals("📄", fmt.icons("emoji").files)
+      assert.is_nil(fmt.icons("none").branch)
+      assert.equals("⎇", fmt.icons("unknown").branch, "unknown modes fall back to unicode")
+    end)
+
+    it("builds two-letter author initials", function()
+      assert.equals("JD", fmt.initials("Jane Dev"))
+      assert.equals("AL", fmt.initials("Alice"))
+      assert.equals("", fmt.initials(""))
+      assert.equals("", fmt.initials(nil))
+    end)
+
+    it("assigns a deterministic 1..6 color slot", function()
+      local slot = fmt.author_slot("Jane Dev")
+      assert.is_true(slot >= 1 and slot <= 6)
+      assert.equals(slot, fmt.author_slot("Jane Dev"))
+      assert.equals(slot, fmt.author_slot("jane dev"))
+    end)
+
+    it("mixes a color toward a background", function()
+      assert.equals(0x808080, fmt.mix_color(0xffffff, 0x000000, 0.5))
+      assert.is_nil(fmt.mix_color(nil, 0x000000, 0.5))
+    end)
+  end)
 end)

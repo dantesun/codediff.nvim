@@ -7,10 +7,30 @@ describe("History layout", function()
   local repo
   local original_statuscolumn
 
+  local function configure(opts)
+    local config = require("codediff.config")
+    config.options = vim.deepcopy(config.defaults)
+    require("codediff").setup(opts or {})
+  end
+
+  local function open_history()
+    vim.cmd("CodeDiff history")
+    local appeared = vim.wait(5000, function()
+      return h.find_window_by_filetype("codediff-history") ~= nil
+    end, 50)
+    assert.is_true(appeared, "history panel should appear within 5s")
+    local win, buf = h.find_window_by_filetype("codediff-history")
+    assert.is_not_nil(win)
+    assert.is_not_nil(buf)
+    local tabpage = vim.api.nvim_win_get_tabpage(win)
+    local session = require("codediff.ui.lifecycle").get_session(tabpage)
+    return win, buf, tabpage, session
+  end
+
   before_each(function()
     original_statuscolumn = vim.o.statuscolumn
     vim.o.statuscolumn = "%s%=%l %C "
-    require("codediff").setup({})
+    configure({})
     repo = h.create_temp_git_repo()
     repo.write_file("file.txt", { "version 1" })
     repo.git("add .")
@@ -64,5 +84,54 @@ describe("History layout", function()
           "history should be at bottom (row " .. history_row .. " vs other " .. other_row .. ")")
       end
     end
+
+    local tabpage = vim.api.nvim_win_get_tabpage(history_win)
+    local session = require("codediff.ui.lifecycle").get_session(tabpage)
+    assert.is_not_nil(session)
+    assert.equals("inline", session.layout, "horizontal history defaults to inline diff")
+  end)
+
+  it("supports a top horizontal history panel with inline diff", function()
+    configure({ history = { position = "top" } })
+    local history_win, _, tabpage, session = open_history()
+    local history_row = vim.api.nvim_win_get_position(history_win)[1]
+    local saw_other = false
+    for _, other_win in ipairs(vim.api.nvim_tabpage_list_wins(tabpage)) do
+      if other_win ~= history_win then
+        saw_other = true
+        local other_row = vim.api.nvim_win_get_position(other_win)[1]
+        assert.is_true(history_row < other_row, "history should be above the diff window")
+      end
+    end
+    assert.is_true(saw_other, "a diff window should exist below history")
+    assert.equals("inline", session.layout)
+  end)
+
+  it("honours an explicit diff.layout for horizontal history", function()
+    configure({ history = { position = "bottom" }, diff = { layout = "side-by-side" } })
+    local _, _, _, session = open_history()
+    assert.equals("side-by-side", session.layout)
+  end)
+
+  it("keeps left history on the global diff layout default", function()
+    configure({ history = { position = "left" } })
+    local _, _, _, session = open_history()
+    assert.equals("side-by-side", session.layout)
+  end)
+
+  it("toggles horizontal history between inline and side-by-side", function()
+    configure({ history = { position = "bottom" } })
+    local _, _, tabpage, session = open_history()
+    assert.equals("inline", session.layout)
+    require("codediff.ui.view").toggle_layout(tabpage)
+    assert.is_true(vim.wait(5000, function()
+      local current = require("codediff.ui.lifecycle").get_session(tabpage)
+      return current and current.layout == "side-by-side"
+    end, 50), "toggle should switch to side-by-side")
+    require("codediff.ui.view").toggle_layout(tabpage)
+    assert.is_true(vim.wait(5000, function()
+      local updated = require("codediff.ui.lifecycle").get_session(tabpage)
+      return updated and updated.layout == "inline"
+    end, 50), "second toggle should switch back to inline")
   end)
 end)

@@ -127,4 +127,48 @@ describe("history commit details", function()
     end, 50)
     assert.is_true(closed, "q should close the details popup")
   end)
+
+  it("steps through adjacent commits with [ and ] in the detail popup", function()
+    vim.cmd("cd " .. vim.fn.fnameescape(repo.dir))
+    vim.cmd("CodeDiff history")
+    local history = wait_for_history()
+    assert.is_not_nil(history)
+    local target
+    for _, node in ipairs(history.tree:get_nodes()) do
+      if node.data and node.data.type == "commit" and node.data.subject == "fix: add thing" then
+        target = node
+        break
+      end
+    end
+    assert.is_not_nil(target)
+    vim.api.nvim_set_current_win(history.winid)
+    vim.api.nvim_win_set_cursor(history.winid, { target._line, 0 })
+    vim.api.nvim_feedkeys("K", "x", false)
+    assert.is_true(vim.wait(10000, function()
+      return find_detail_window() ~= nil
+    end, 50))
+
+    local win, buf = find_detail_window()
+    local function text()
+      return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+    end
+    local head = vim.trim(repo.command({ "rev-parse", "HEAD" }))
+    local parent = vim.trim(repo.command({ "rev-parse", "HEAD^" }))
+    assert.is_not_nil(text():find("fix: add thing", 1, true))
+
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_feedkeys("]", "x", false)
+    assert.is_true(vim.wait(5000, function()
+      return text():find(parent, 1, true) ~= nil and text():find("base", 1, true) ~= nil
+    end, 50), "should move to the older commit:\n" .. text())
+    assert.is_nil(text():find(head, 1, true))
+    assert.is_nil(text():find("Body line one", 1, true))
+
+    vim.api.nvim_set_current_win(win)
+    vim.api.nvim_feedkeys("[", "x", false)
+    assert.is_true(vim.wait(5000, function()
+      return text():find(head, 1, true) ~= nil
+    end, 50), "should return to the newer commit:\n" .. text())
+    assert.is_not_nil(text():find("Body line one", 1, true))
+  end)
 end)

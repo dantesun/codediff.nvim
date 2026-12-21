@@ -137,6 +137,15 @@ function M.setup(history, opts)
     end, "Show commit details")
   end
 
+  -- Filter commits (empty input clears the filter)
+  if history_keymaps.filter then
+    panel_map(history_keymaps.filter, function()
+      local current = history.filter_query or ""
+      local query = vim.fn.input("Filter commits (empty clears): ", current)
+      require("codediff.ui.history.render").set_filter(history, query)
+    end, "Filter commits")
+  end
+
   -- Fold keymaps (Vim-style: zo/zO/zc/zC/za/zA/zR/zM — directory nodes only)
   tree_utils.setup_fold_keymaps({
     tree = tree,

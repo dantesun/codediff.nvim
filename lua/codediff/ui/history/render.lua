@@ -6,23 +6,34 @@ local config = require("codediff.config")
 local nodes_module = require("codediff.ui.history.nodes")
 local keymaps_module = require("codediff.ui.history.keymaps")
 local layout = require("codediff.ui.layout")
+local fmt = require("codediff.ui.history.format")
 
 function M.build_tree_nodes(commits, git_root, opts)
   opts = opts or {}
+  local filter = opts.filter
+  local active_filter = filter and filter ~= ""
+  local count_text = tostring(#commits)
+  if active_filter then
+    count_text = #commits .. " of " .. (opts.total_commits or #commits)
+  end
 
   local base_title
   if opts.file_path and opts.file_path ~= "" then
-    base_title = "File History: " .. (opts.file_path:match("([^/]+)$") or opts.file_path) .. " (" .. #commits .. ")"
+    base_title = "File History: " .. (opts.file_path:match("([^/]+)$") or opts.file_path) .. " (" .. count_text .. ")"
   elseif opts.range and opts.range ~= "" then
-    base_title = "Commit History: " .. opts.range .. " (" .. #commits .. ")"
+    base_title = "Commit History: " .. opts.range .. " (" .. count_text .. ")"
   else
-    base_title = "Commit History (" .. #commits .. ")"
+    base_title = "Commit History (" .. count_text .. ")"
   end
   -- Meta suffixes are separate parts so the renderer can drop whole suffixes
-  -- that do not fit in a narrow panel.
+  -- that do not fit in a narrow panel. The filter goes first because it is the
+  -- most actionable status when a query is active.
   local title_parts = { { base_title, "CodeDiffHistoryTitle" } }
   local function add_meta(text)
     title_parts[#title_parts + 1] = { " · " .. text, "Comment" }
+  end
+  if active_filter then
+    add_meta('filter "' .. filter .. '"')
   end
   if opts.limit and #commits >= opts.limit and (not opts.range or opts.range == "") then
     add_meta("latest " .. opts.limit)
@@ -43,6 +54,14 @@ function M.build_tree_nodes(commits, git_root, opts)
   title = table.concat(title)
 
   local result = { Tree.Node({ id = "title", text = title, data = { type = "title", title = title, parts = title_parts } }) }
+  if active_filter and #commits == 0 then
+    local hint = "No matching commits — press / to change the filter"
+    result[#result + 1] = Tree.Node({
+      id = "empty-filter",
+      text = hint,
+      data = { type = "info", text = hint },
+    })
+  end
   for _, commit in ipairs(commits) do
     local parents = commit.parents or {}
     result[#result + 1] = Tree.Node({
@@ -125,12 +144,71 @@ local function render_files(history, node)
   end
 end
 
+local function history_view_opts(history, data)
+  local opts = vim.tbl_extend("force", {}, data.opts or {})
+  opts.filter = history.filter_query
+  opts.total_commits = #(data.commits or {})
+  return opts
+end
+
+-- Rebuild the visible tree from the full commit list plus the active filter,
+-- preserving expanded commits. Does not render; callers decide about drawing.
+local function rebuild_tree_nodes(history)
+  local tree = history.tree
+  local data = history.data
+  local expanded = {}
+  for _, node in ipairs(tree:get_nodes()) do
+    if node.data and node.data.type == "commit" and node:is_expanded() then
+      expanded[node.data.hash] = true
+    end
+  end
+  local commits = fmt.filter_commits(data.commits or {}, history.filter_query)
+  tree:set_nodes(M.build_tree_nodes(commits, data.git_root, history_view_opts(history, data)))
+  for _, node in ipairs(tree:get_nodes()) do
+    if node.data and node.data.type == "commit" and expanded[node.data.hash] then
+      node:expand()
+      render_files(history, node)
+    end
+  end
+  return commits
+end
+
+function M.set_filter(history, query)
+  if not history or not history.tree then
+    return
+  end
+  query = vim.trim(query or "")
+  if query == (history.filter_query or "") then
+    return
+  end
+  history.filter_query = query
+  rebuild_tree_nodes(history)
+  if history.is_hidden or not (history.winid and vim.api.nvim_win_is_valid(history.winid)) then
+    return
+  end
+  history.tree:render()
+  local first
+  for _, node in ipairs(history.tree:get_nodes()) do
+    if node.data and node.data.type == "commit" then
+      first = node
+      break
+    end
+  end
+  if first and first._line then
+    vim.api.nvim_win_set_cursor(history.winid, { first._line, 0 })
+  end
+end
+
 function M.create(data, tabpage, width)
   local opts = data.opts
   local options = config.options.history or {}
   local position = options.position or "bottom"
-  local size = position == "bottom" and (options.height or 15) or (width or options.width or 40)
-  local text_width = position == "bottom" and vim.o.columns or size
+  if position ~= "left" and position ~= "top" and position ~= "bottom" then
+    position = "bottom"
+  end
+  local horizontal = position ~= "left"
+  local size = horizontal and (options.height or 15) or (width or options.width or 40)
+  local text_width = horizontal and vim.o.columns or size
   local split = Split({
     relative = "editor",
     position = position,
@@ -147,15 +225,36 @@ function M.create(data, tabpage, width)
     bufnr = split.bufnr,
     winid = split.winid,
     is_hidden = false,
+    filter_query = "",
     is_single_file_mode = opts.file_path and opts.file_path ~= "",
   }
+  local initial_opts = vim.tbl_extend("force", {}, opts, { total_commits = #(data.commits or {}) })
+  local function columns_for(width)
+    local cache = history._columns_cache
+    if cache and cache.width == width and cache.filter == history.filter_query and cache.data == history.data then
+      return cache.columns
+    end
+    local commits = {}
+    for _, node in ipairs(history.tree and history.tree:get_nodes() or {}) do
+      if node.data and node.data.type == "commit" then
+        commits[#commits + 1] = node.data
+      end
+    end
+    local columns = nodes_module.compute_columns(commits, width, history.is_single_file_mode)
+    history._columns_cache = { width = width, filter = history.filter_query, data = history.data, columns = columns }
+    return columns
+  end
   local tree = Tree({
     bufnr = split.bufnr,
-    nodes = M.build_tree_nodes(data.commits, data.git_root, opts),
+    nodes = M.build_tree_nodes(fmt.filter_commits(data.commits or {}, ""), data.git_root, initial_opts),
     prepare_node = function(node)
       local current_width = split.winid and vim.api.nvim_win_is_valid(split.winid) and vim.api.nvim_win_get_width(split.winid) or text_width
       local selected = history.data.current_selection or {}
-      return nodes_module.prepare_node(node, current_width, selected.commit_hash, selected.path, history.is_single_file_mode)
+      local columns = nil
+      if node.data and node.data.type == "commit" then
+        columns = columns_for(current_width)
+      end
+      return nodes_module.prepare_node(node, current_width, selected.commit_hash, selected.path, history.is_single_file_mode, columns)
     end,
   })
   history.tree = tree
@@ -167,19 +266,7 @@ function M.create(data, tabpage, width)
       return
     end
     if changes.list then
-      local expanded = {}
-      for _, node in ipairs(tree:get_nodes()) do
-        if node.data and node.data.type == "commit" and node:is_expanded() then
-          expanded[node.data.hash] = true
-        end
-      end
-      tree:set_nodes(M.build_tree_nodes(value.commits, value.git_root, value.opts))
-      for _, node in ipairs(tree:get_nodes()) do
-        if node.data and node.data.type == "commit" and expanded[node.data.hash] then
-          node:expand()
-          render_files(history, node)
-        end
-      end
+      rebuild_tree_nodes(history)
     elseif changes.files then
       local node = tree:get_node("commit:" .. changes.files)
       if node then

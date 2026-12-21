@@ -96,13 +96,15 @@ M.defaults = {
 
   -- History panel configuration (for :CodeDiff history)
   history = {
-    position = "bottom", -- "left" or "bottom" (default: bottom)
+    position = "bottom", -- "left", "top", or "bottom" (default: bottom; top/bottom are full-width horizontal)
     width = 40, -- Width when position is "left" (columns)
-    height = 15, -- Height when position is "bottom" (lines)
+    height = 15, -- Height when position is "top" or "bottom" (lines)
     initial_focus = "history", -- Initial focus: "history", "original", or "modified"
     view_mode = "list", -- "list" or "tree" for files under commits
+    row_style = "single", -- "single" (one line) or "card" (subject line + metadata line)
+    icons = "unicode", -- "unicode" (single-width glyphs), "emoji", or "none"
     date_format = "%ar", -- Commit date rendering: "%ar" (default, git's relative like "3 days ago"), "%ai" (ISO), "%ad" (git's default), or any strftime string (e.g. "%Y/%m/%d %H:%M:%S")
-    show_merges = false, -- Include merge commits in history (marked with "M")
+    show_merges = false, -- Include merge commits in history (marked with a merge badge)
     limit = 100, -- Maximum commits shown when no range is given
   },
 
@@ -154,6 +156,7 @@ M.defaults = {
     history = {
       select = "<CR>", -- Select commit/file or toggle expand
       detail = "K", -- Show full commit details (metadata, message body, files)
+      filter = "/", -- Filter commits by subject, author, hash or refs
       toggle_view_mode = "i", -- Toggle between 'list' and 'tree' views
       refresh = "R", -- Refresh history (re-fetch commits)
       -- Fold keymaps (Vim-style, apply to directory nodes only)
@@ -188,8 +191,26 @@ M.defaults = {
 
 M.options = vim.deepcopy(M.defaults)
 
+-- Track a few user-provided options that differ from the shipped default.
+-- Horizontal history layouts prefer inline diffs unless diff.layout was set
+-- explicitly by the user (or by the per-command --layout flag).
+M.explicit = {}
+local options_identity = M.options
+
 function M.setup(opts)
-  M.options = vim.tbl_deep_extend("force", M.options, opts or {})
+  if options_identity ~= M.options then
+    M.explicit = {}
+  end
+  opts = opts or {}
+  if type(opts.diff) == "table" and opts.diff.layout ~= nil then
+    M.explicit["diff.layout"] = true
+  end
+  M.options = vim.tbl_deep_extend("force", M.options, opts)
+  options_identity = M.options
+end
+
+function M.is_explicit(path)
+  return M.explicit[path] == true
 end
 
 return M

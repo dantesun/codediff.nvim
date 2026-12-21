@@ -315,6 +315,57 @@ function M.setup()
     default = true,
   })
 
+  -- History chips: tinted backgrounds derived from the semantic color and the
+  -- effective Normal background. A colorscheme without a concrete Normal bg
+  -- falls back to foreground-only chips.
+  local function mix_colors(foreground, background, ratio)
+    if type(foreground) ~= "number" or type(background) ~= "number" then
+      return nil
+    end
+    local fr = math.floor(foreground / 65536) % 256
+    local fg = math.floor(foreground / 256) % 256
+    local fb = foreground % 256
+    local br = math.floor(background / 65536) % 256
+    local bg = math.floor(background / 256) % 256
+    local bb = background % 256
+    local r = math.floor(br + (fr - br) * ratio + 0.5)
+    local g = math.floor(bg + (fg - bg) * ratio + 0.5)
+    local b = math.floor(bb + (fb - bb) * ratio + 0.5)
+    return r * 65536 + g * 256 + b
+  end
+  local normal_bg = (vim.api.nvim_get_hl(0, { name = "Normal", link = false }) or {}).bg
+  local function set_chip_hl(name, fg, bold)
+    local attrs = { fg = fg }
+    if bold then
+      attrs.bold = true
+    end
+    local tint = mix_colors(fg, normal_bg, 0.16)
+    if tint then
+      attrs.bg = tint
+    end
+    vim.api.nvim_set_hl(0, name, attrs)
+  end
+  local function semantic_fg(name, fallback)
+    local hl = vim.api.nvim_get_hl(0, { name = name, link = false })
+    return hl.fg or fallback
+  end
+  set_chip_hl("CodeDiffHistoryRefHead", semantic_fg("DiagnosticOk", 0x3fb950), true)
+  set_chip_hl("CodeDiffHistoryRefBranch", semantic_fg("DiagnosticInfo", 0x58a6ff), false)
+  set_chip_hl("CodeDiffHistoryRefTag", semantic_fg("DiagnosticWarn", 0xd29922), false)
+  set_chip_hl("CodeDiffHistoryRefMore", semantic_fg("Comment", 0x8b949e), false)
+  set_chip_hl("CodeDiffHistoryMerge", semantic_fg("DiagnosticWarn", 0xd29922), true)
+  local author_sources = {
+    { "Statement", 0x58a6ff },
+    { "Type", 0xd2a8ff },
+    { "Constant", 0x79c0ff },
+    { "Special", 0xffa657 },
+    { "PreProc", 0xf778ba },
+    { "Identifier", 0x7ee787 },
+  }
+  for i, source in ipairs(author_sources) do
+    set_chip_hl("CodeDiffHistoryAuthor" .. i, semantic_fg(source[1], source[2]), false)
+  end
+
   -- Re-derive when the user switches colorscheme at runtime. Without this, the
   -- CodeDiffLineInsert/Delete colors are frozen to whatever scheme was active
   -- at first setup() and look wrong under any later :colorscheme change.

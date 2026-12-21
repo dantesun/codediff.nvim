@@ -23,6 +23,9 @@ M.navigate_prev_commit = render.navigate_prev_commit
 -- Toggle visibility
 M.toggle_visibility = render.toggle_visibility
 
+-- Filter visible commits (empty string clears the filter)
+M.set_filter = render.set_filter
+
 -- Get all files (for external navigation)
 M.get_all_files = render.get_all_files
 

@@ -8,6 +8,15 @@ local side_by_side = require("codediff.ui.view.side_by_side")
 -- Once-guard: register lifecycle autocmds on first view creation
 local lifecycle_initialized = false
 
+local function history_is_horizontal(session_config)
+  local panel = session_config and session_config.panel
+  if panel and panel.name == "history" then
+    local position = (config.options.history or {}).position or "bottom"
+    return position == "top" or position == "bottom"
+  end
+  return false
+end
+
 local function get_layout(session_config, tabpage)
   if session_config and session_config.conflict then
     return "side-by-side"
@@ -18,6 +27,11 @@ local function get_layout(session_config, tabpage)
   end
   if session_config and session_config.layout then
     return session_config.layout
+  end
+  -- Horizontal history bands default to inline so the diff keeps full width.
+  -- An explicit diff.layout from setup() still wins.
+  if history_is_horizontal(session_config) and not config.is_explicit("diff.layout") then
+    return "inline"
   end
   return config.options.diff.layout
 end
