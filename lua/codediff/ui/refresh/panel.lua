@@ -17,7 +17,15 @@ function M.new(session_config)
       data.dir1, data.dir2 = session_config.original.absolute, session_config.modified.absolute
     end
   else
-    data.opts = { range = data.range, file_path = data.file_path, base_revision = data.base_revision, line_range = data.line_range, reverse = data.reverse }
+    data.opts = {
+      range = data.range,
+      file_path = data.file_path,
+      base_revision = data.base_revision,
+      line_range = data.line_range,
+      reverse = data.reverse,
+      limit = data.limit,
+      merges_hidden = data.merges_hidden,
+    }
     data.commits, data.files, data.parents = data.commits or {}, {}, {}
   end
   return data
@@ -88,11 +96,17 @@ function M.read(session, done)
     end)
   end
   if panel.name == "history" then
-    local opts = { no_merges = true, path = data.opts.file_path, line_range = data.opts.line_range, reverse = data.opts.reverse }
+    local history_config = require("codediff.config").options.history or {}
+    local limit = tonumber(history_config.limit) or 100
+    local no_merges = not history_config.show_merges
+    local opts = { no_merges = no_merges, path = data.opts.file_path, line_range = data.opts.line_range, reverse = data.opts.reverse }
     local range = data.opts.range or ""
     if range == "" then
-      opts.limit = 100
+      opts.limit = limit
     end
+    next_data.limit = opts.limit
+    next_data.merges_hidden = no_merges
+    next_data.opts = vim.tbl_extend("force", {}, data.opts, { limit = opts.limit, merges_hidden = no_merges })
     git.get_commit_list(range, data.git_root, opts, function(err, commits)
       vim.schedule(function()
         next_data.commits = commits

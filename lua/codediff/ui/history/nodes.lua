@@ -5,6 +5,7 @@ local M = {}
 local Tree = require("codediff.ui.lib.tree")
 local Line = require("codediff.ui.lib.line")
 local config = require("codediff.config")
+local fmt = require("codediff.ui.history.format")
 
 -- Status symbols and colors (reuse from explorer)
 local STATUS_SYMBOLS = {
@@ -14,33 +15,73 @@ local STATUS_SYMBOLS = {
   R = { symbol = "R", color = "CodeDiffStatusRenamed" },
 }
 
--- Render a commit date for display in the history view (#340).
--- Presentation-layer concern; git already returns the raw `%at` timestamp AND a
--- pre-formatted `%ar` relative string, so we consume those instead of asking
--- git for anything new. Config value semantics mirror git's placeholders:
---   "%ar" (default) → use git's own relative string ("6 months ago")
---   "%ai"           → ISO 8601 like "2026-01-15 12:34:56 -0500"
---   "%ad"           → git's baseline default ("Fri Feb 17 12:34:56 2023 -0500")
---   any other       → treated as an os.date/strftime format string
-local function format_commit_date(timestamp, date_relative)
-  local fmt = (config.options.history and config.options.history.date_format) or "%ar"
-  if fmt == "%ar" then
-    return date_relative or ""
+-- Ref decoration colors: HEAD stands out, tags and ordinary refs follow.
+local REF_HL = {
+  head = "Special",
+  tag = "Constant",
+  branch = "String",
+}
+
+local function short_hash_of(data)
+  if data.short_hash and #data.short_hash >= 8 then
+    return data.short_hash
   end
-  if not timestamp or timestamp == "" then
-    return date_relative or ""
+  if data.hash and #data.hash >= 8 then
+    return data.hash:sub(1, 8)
   end
-  local ts = tonumber(timestamp)
-  if not ts then
-    return date_relative or ""
+  return data.short_hash or data.hash or ""
+end
+
+-- Build the "(refs)" prefix segments under a display-width budget.
+-- Keeps whole refs in git order; when truncated appends "+N" for the rest.
+-- Returns segments and their display width, or nil when there are no refs.
+local function build_ref_segments(ref_names, budget)
+  local refs = fmt.parse_refs(ref_names)
+  if #refs == 0 then
+    return nil, 0
   end
-  if fmt == "%ai" then
-    return os.date("%Y-%m-%d %H:%M:%S %z", ts)
+
+  local chosen, used = {}, 0
+  for i, ref in ipairs(refs) do
+    local extra = (#chosen > 0) and 2 or 0
+    local width = fmt.display_width(ref.name)
+    local rest = #refs - i
+    local suffix_width = rest > 0 and fmt.display_width(string.format(", +%d", rest)) or 0
+    -- 1 for "(" + 1 for ")" + 1 for the trailing space.
+    if used + extra + width + suffix_width + 3 <= budget then
+      chosen[#chosen + 1] = ref
+      used = used + extra + width
+    else
+      break
+    end
   end
-  if fmt == "%ad" then
-    return os.date("%a %b %e %H:%M:%S %Y %z", ts)
+
+  local omitted = #refs - #chosen
+  if #chosen == 0 then
+    local first = refs[1]
+    local suffix_width = omitted > 1 and fmt.display_width(string.format(", +%d", omitted - 1)) or 0
+    local room = math.max(1, budget - 3 - suffix_width)
+    local name = fmt.truncate(first.name, room)
+    chosen = { { name = name, kind = first.kind } }
+    omitted = omitted - 1
+    used = fmt.display_width(name)
   end
-  return os.date(fmt, ts)
+
+  local segs = { { "(", "NonText" } }
+  for i, ref in ipairs(chosen) do
+    if i > 1 then
+      segs[#segs + 1] = { ", ", "NonText" }
+    end
+    segs[#segs + 1] = { ref.name, REF_HL[ref.kind] or "String" }
+  end
+  local suffix = omitted > 0 and string.format(", +%d", omitted) or ""
+  if omitted > 0 then
+    segs[#segs + 1] = { suffix, "NonText" }
+  end
+  segs[#segs + 1] = { ")", "NonText" }
+  segs[#segs + 1] = { " ", "Normal" }
+  local width = used + fmt.display_width(suffix) + 3
+  return segs, width
 end
 
 -- File icons (basic fallback)
@@ -250,13 +291,30 @@ function M.prepare_node(node, max_width, selected_commit, selected_file, is_sing
   local data = node.data or {}
 
   if data.type == "title" then
-    -- Title node - styled header
-    line:append(data.title, "CodeDiffHistoryTitle")
+    -- Title node - styled header. Parts after the base are meta suffixes;
+    -- drop whole suffixes that do not fit so narrow panels stay readable.
+    local parts = data.parts or { { data.title or "", "CodeDiffHistoryTitle" } }
+    local width_limit = max_width and max_width > 0 and (max_width - 1) or nil
+    local used = 0
+    for i, part in ipairs(parts) do
+      local text, hl = part[1] or "", part[2] or "CodeDiffHistoryTitle"
+      local width = fmt.display_width(text)
+      if not width_limit or used + width <= width_limit then
+        line:append(text, hl)
+        used = used + width
+      elseif i == 1 then
+        line:append(fmt.truncate(text, width_limit - used), hl)
+        break
+      else
+        break
+      end
+    end
   elseif data.type == "commit" then
-    -- Commit node format (diffview style):
-    -- [fold icon] N file(s) | +adds -dels | hash subject author, date
+    -- Commit node: subject first, then right-aligned metadata that adapts to
+    -- the panel width. Fold marker, merge badge and refs stay on the left.
     -- In single-file mode, highlight commit when hash matches (no file nodes exist)
     -- In multi-file mode, highlight commit only when no file is selected
+    local width = math.max(tonumber(max_width) or 120, 8)
     local is_selected = data.hash == selected_commit and (is_single_file_mode or not selected_file)
     local is_expanded = node:is_expanded()
 
@@ -279,65 +337,154 @@ function M.prepare_node(node, max_width, selected_commit, selected_file, is_sing
       return combined_name
     end
 
+    local line_width = 0
+    local function add(text, hl)
+      if not text or text == "" then
+        return
+      end
+      line:append(text, get_hl(hl))
+      line_width = line_width + fmt.display_width(text)
+    end
+
+    local function add_segments(segs)
+      for _, seg in ipairs(segs) do
+        add(seg[1], seg[2])
+      end
+    end
+
     -- Expand/collapse indicator
-    local expand_icon = is_expanded and " " or " "
-    line:append(expand_icon, get_hl("NonText"))
+    add(is_expanded and "▾ " or "▸ ", "NonText")
 
-    -- File count (padded to align) - skip in single file mode (when file_path is set)
-    if not data.file_path then
-      local file_count = data.file_count or data.files_changed or 0
-      local file_word = file_count == 1 and "file " or "files"
-      local files_width = data.max_files_width or 2
-      local file_str = string.format("%" .. files_width .. "d %s ", file_count, file_word)
-      line:append(file_str, get_hl("NonText"))
+    -- Merge badge
+    if data.is_merge then
+      add("M ", "Special")
     end
 
-    -- Stats with pipe separators: | <ins> <del> |
-    -- One space after |, numbers left-aligned to max width, one space between, one before |
-    local insertions = data.insertions or 0
-    local deletions = data.deletions or 0
-    local ins_width = data.max_ins_width or #tostring(insertions)
-    local del_width = data.max_del_width or #tostring(deletions)
-
-    local ins_str = string.format("%-" .. ins_width .. "d", insertions)
-    local del_str = string.format("%-" .. del_width .. "d", deletions)
-
-    line:append("| ", get_hl("NonText"))
-    line:append(ins_str, get_hl("DiagnosticOk"))
-    line:append(" ", get_hl("Normal"))
-    line:append(del_str, get_hl("DiagnosticError"))
-    line:append(" | ", get_hl("NonText"))
-
-    -- Short hash (8 chars like diffview)
-    local hash_display = data.short_hash
-    if #hash_display < 8 and data.hash then
-      hash_display = data.hash:sub(1, 8)
-    end
-    line:append(hash_display, get_hl("Identifier"))
-
-    -- Ref names (branches, tags) if present
-    if data.ref_names and data.ref_names ~= "" then
-      line:append(" (" .. data.ref_names .. ")", get_hl("String"))
+    -- Ref decorations (HEAD branch, tags, branches), compressed to budget
+    local ref_budget = math.min(math.max(8, math.floor(width * 0.25)), 28)
+    local ref_segs = build_ref_segments(data.ref_names, ref_budget)
+    if ref_segs then
+      add_segments(ref_segs)
     end
 
-    -- Subject (main text, truncated to 72 chars like diffview)
-    local subject = data.subject
-    if #subject > 72 then
-      subject = subject:sub(1, 71) .. "…"
+    local prefix_width = line_width
+
+    -- Tail metadata items, ordered by how much they earn their horizontal
+    -- space (date always kept, author dropped first).
+    local date_format = (config.options.history and config.options.history.date_format) or "%ar"
+    local date_text
+    if date_format == "%ar" and width < 64 then
+      date_text = fmt.compact_relative(data.date) or data.date_relative or ""
+    else
+      date_text = fmt.format_commit_date(data.date, data.date_relative, date_format)
     end
+
+    local tail = {}
+    if date_text ~= "" then
+      tail[#tail + 1] = {
+        key = "date",
+        priority = 100,
+        segs = { { date_text, "Comment" } },
+        width = fmt.display_width(date_text),
+      }
+    end
+
+    local hash_text = short_hash_of(data)
+    if hash_text ~= "" then
+      tail[#tail + 1] = {
+        key = "hash",
+        priority = 80,
+        segs = { { hash_text, "Identifier" } },
+        width = fmt.display_width(hash_text),
+      }
+    end
+
+    local insertions, deletions = data.insertions or 0, data.deletions or 0
+    local files_changed = data.files_changed or data.file_count or 0
+    if insertions > 0 or deletions > 0 then
+      local ins_text, del_text = "+" .. insertions, " -" .. deletions
+      local stats_segs = { { ins_text, "DiagnosticOk" } }
+      if deletions > 0 then
+        stats_segs[#stats_segs + 1] = { del_text, "DiagnosticError" }
+      end
+      tail[#tail + 1] = {
+        key = "stats",
+        priority = 60,
+        segs = stats_segs,
+        width = fmt.display_width(ins_text) + (deletions > 0 and fmt.display_width(del_text) or 0),
+      }
+    end
+
+    if not is_single_file_mode and not data.file_path and files_changed > 0 then
+      local files_text = files_changed .. (files_changed == 1 and " file" or " files")
+      tail[#tail + 1] = {
+        key = "files",
+        priority = 40,
+        segs = { { files_text, "NonText" } },
+        width = fmt.display_width(files_text),
+      }
+    end
+
+    if data.author and data.author ~= "" then
+      tail[#tail + 1] = {
+        key = "author",
+        priority = 20,
+        segs = { { data.author, "Comment" } },
+        width = fmt.display_width(data.author),
+      }
+    end
+
+    local min_subject = math.min(24, math.max(4, math.floor(width * 0.45)))
+    local available_tail = width - 1 - prefix_width - min_subject - 2
+    local ranked = {}
+    for _, item in ipairs(tail) do
+      ranked[#ranked + 1] = item
+    end
+    table.sort(ranked, function(a, b)
+      return a.priority > b.priority
+    end)
+    local chosen, total = {}, 0
+    for _, item in ipairs(ranked) do
+      local extra = total > 0 and 2 or 0
+      if item.priority >= 100 or total + extra + item.width <= available_tail then
+        chosen[item.key] = item
+        total = total + extra + item.width
+      end
+    end
+
+    -- Display order is fixed regardless of selection priority.
+    local tail_items = {}
+    for _, key in ipairs({ "hash", "stats", "files", "author", "date" }) do
+      if chosen[key] then
+        tail_items[#tail_items + 1] = chosen[key]
+      end
+    end
+
+    local gap = total > 0 and 2 or 0
+    local subject_budget = math.max(0, width - 1 - prefix_width - gap - total)
+    local subject = data.subject or ""
     if subject == "" then
       subject = "[empty message]"
     end
-    line:append(" " .. subject, get_hl("Normal"))
+    subject = fmt.truncate(subject, subject_budget)
+    add(subject, "Normal")
 
-    -- Author, date at end (dimmed); date rendering honors history.date_format (#340)
-    line:append(" " .. data.author .. ", " .. format_commit_date(data.date, data.date_relative), get_hl("Comment"))
-
-    -- Pad with spaces to fill full line width when selected
-    if is_selected and max_width then
-      local current_len = #line:content()
-      if current_len < max_width then
-        line:append(string.rep(" ", max_width - current_len), get_hl("Normal"))
+    if #tail_items > 0 then
+      local pad = width - 1 - (prefix_width + fmt.display_width(subject) + total)
+      if pad < gap then
+        pad = gap
+      end
+      add(string.rep(" ", pad), "Normal")
+      for i, item in ipairs(tail_items) do
+        if i > 1 then
+          add("  ", "Normal")
+        end
+        add_segments(item.segs)
+      end
+    elseif is_selected then
+      local pad = width - 1 - line_width
+      if pad > 0 then
+        add(string.rep(" ", pad), "Normal")
       end
     end
   elseif data.type == "file" then

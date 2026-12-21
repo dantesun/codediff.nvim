@@ -23,9 +23,13 @@ function M.run(range, file_path, flags, line_range, global_opts)
   end
 
   local function open_history(git_root)
+    local history_config = require("codediff.config").options.history or {}
+    local limit = tonumber(history_config.limit) or 100
+    local no_merges = not history_config.show_merges
+
     -- Build options for commit list
     local history_opts = {
-      no_merges = true,
+      no_merges = no_merges,
     }
 
     -- Apply reverse flag if present
@@ -35,7 +39,7 @@ function M.run(range, file_path, flags, line_range, global_opts)
 
     -- Only apply default limit when no range specified
     if not range or range == "" then
-      history_opts.limit = 100
+      history_opts.limit = limit
     end
 
     -- If file_path specified, filter by that file
@@ -74,6 +78,8 @@ function M.run(range, file_path, flags, line_range, global_opts)
               base_revision = flags.base,
               line_range = line_range,
               reverse = flags.reverse,
+              limit = history_opts.limit,
+              merges_hidden = no_merges,
             },
           },
           git_root = git_root,

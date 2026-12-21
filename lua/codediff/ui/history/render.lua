@@ -9,25 +9,42 @@ local layout = require("codediff.ui.layout")
 
 function M.build_tree_nodes(commits, git_root, opts)
   opts = opts or {}
-  local max_files, max_insertions, max_deletions = 0, 0, 0
-  for _, commit in ipairs(commits) do
-    max_files = math.max(max_files, commit.files_changed)
-    max_insertions = math.max(max_insertions, commit.insertions)
-    max_deletions = math.max(max_deletions, commit.deletions)
-  end
-  local title
+
+  local base_title
   if opts.file_path and opts.file_path ~= "" then
-    title = "File History: " .. (opts.file_path:match("([^/]+)$") or opts.file_path) .. " (" .. #commits .. ")"
+    base_title = "File History: " .. (opts.file_path:match("([^/]+)$") or opts.file_path) .. " (" .. #commits .. ")"
   elseif opts.range and opts.range ~= "" then
-    title = "Commit History: " .. opts.range .. " (" .. #commits .. ")"
+    base_title = "Commit History: " .. opts.range .. " (" .. #commits .. ")"
   else
-    title = "Commit History (" .. #commits .. ")"
+    base_title = "Commit History (" .. #commits .. ")"
+  end
+  -- Meta suffixes are separate parts so the renderer can drop whole suffixes
+  -- that do not fit in a narrow panel.
+  local title_parts = { { base_title, "CodeDiffHistoryTitle" } }
+  local function add_meta(text)
+    title_parts[#title_parts + 1] = { " · " .. text, "Comment" }
+  end
+  if opts.limit and #commits >= opts.limit and (not opts.range or opts.range == "") then
+    add_meta("latest " .. opts.limit)
+  end
+  if opts.merges_hidden then
+    add_meta("merges hidden")
+  end
+  if opts.reverse then
+    add_meta("oldest first")
   end
   if opts.base_revision then
-    title = title .. " [base: " .. opts.base_revision .. "]"
+    add_meta("base: " .. opts.base_revision)
   end
-  local result = { Tree.Node({ id = "title", text = title, data = { type = "title", title = title } }) }
+  local title = {}
+  for _, part in ipairs(title_parts) do
+    title[#title + 1] = part[1]
+  end
+  title = table.concat(title)
+
+  local result = { Tree.Node({ id = "title", text = title, data = { type = "title", title = title, parts = title_parts } }) }
   for _, commit in ipairs(commits) do
+    local parents = commit.parents or {}
     result[#result + 1] = Tree.Node({
       id = "commit:" .. commit.hash,
       text = commit.subject,
@@ -36,8 +53,15 @@ function M.build_tree_nodes(commits, git_root, opts)
         hash = commit.hash,
         short_hash = commit.short_hash,
         author = commit.author,
+        author_email = commit.author_email,
         date = commit.date,
         date_relative = commit.date_relative,
+        committer_name = commit.committer_name,
+        committer_email = commit.committer_email,
+        commit_date = commit.commit_date,
+        commit_date_relative = commit.commit_date_relative,
+        parents = parents,
+        is_merge = commit.is_merge == true or #parents > 1,
         subject = commit.subject,
         ref_names = commit.ref_names,
         files_changed = commit.files_changed,
@@ -47,9 +71,6 @@ function M.build_tree_nodes(commits, git_root, opts)
         git_root = git_root,
         files_loaded = false,
         file_path = commit.file_path,
-        max_files_width = #tostring(max_files),
-        max_ins_width = #tostring(max_insertions),
-        max_del_width = #tostring(max_deletions),
       },
     })
   end

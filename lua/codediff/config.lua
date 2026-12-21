@@ -102,6 +102,8 @@ M.defaults = {
     initial_focus = "history", -- Initial focus: "history", "original", or "modified"
     view_mode = "list", -- "list" or "tree" for files under commits
     date_format = "%ar", -- Commit date rendering: "%ar" (default, git's relative like "3 days ago"), "%ai" (ISO), "%ad" (git's default), or any strftime string (e.g. "%Y/%m/%d %H:%M:%S")
+    show_merges = false, -- Include merge commits in history (marked with "M")
+    limit = 100, -- Maximum commits shown when no range is given
   },
 
   -- Keymaps
@@ -151,6 +153,7 @@ M.defaults = {
     },
     history = {
       select = "<CR>", -- Select commit/file or toggle expand
+      detail = "K", -- Show full commit details (metadata, message body, files)
       toggle_view_mode = "i", -- Toggle between 'list' and 'tree' views
       refresh = "R", -- Refresh history (re-fetch commits)
       -- Fold keymaps (Vim-style, apply to directory nodes only)

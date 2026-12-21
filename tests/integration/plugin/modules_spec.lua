@@ -23,7 +23,7 @@ local git_exports = {
   ["codediff.core.git.changes"] = { "get_status", "get_diff_revision", "get_diff_revisions", "get_diff_staged", "get_commit_files" },
   ["codediff.core.git.statistics"] = { "get_status_with_line_stats", "get_diff_revision_with_line_stats", "get_diff_revisions_with_line_stats" },
   ["codediff.core.git.worktree"] = { "apply_patch", "stage_file", "unstage_file", "stage_all", "unstage_all", "restore_file", "delete_untracked" },
-  ["codediff.core.git.history"] = { "get_commit_list" },
+  ["codediff.core.git.history"] = { "get_commit_list", "get_commit_detail" },
 }
 
 describe("Git submodules", function()
@@ -49,7 +49,7 @@ describe("Git submodules", function()
     for _ in pairs(git) do
       export_count = export_count + 1
     end
-    assert.equals(31, export_count)
+    assert.equals(32, export_count)
 
     for module_name, exports in pairs(git_exports) do
       local mod = require(module_name)
@@ -484,6 +484,20 @@ describe("History submodules", function()
       local ok, mod = pcall(require, "codediff.ui.history.render")
       assert.is_true(ok, "Failed to require codediff.ui.history.render")
       assert.is_not_nil(mod)
+    end)
+
+    it("loads display format module", function()
+      local ok, mod = pcall(require, "codediff.ui.history.format")
+      assert.is_true(ok, "Failed to require codediff.ui.history.format: " .. tostring(mod))
+      assert.is_function(mod.truncate)
+      assert.is_function(mod.parse_refs)
+    end)
+
+    it("loads commit detail module", function()
+      local ok, mod = pcall(require, "codediff.ui.history.detail")
+      assert.is_true(ok, "Failed to require codediff.ui.history.detail: " .. tostring(mod))
+      assert.is_function(mod.toggle)
+      assert.is_function(mod.build_lines)
     end)
 
     it("loads init facade", function()

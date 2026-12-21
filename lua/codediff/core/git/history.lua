@@ -12,7 +12,10 @@ local run_git_async = require("codediff.core.git.runner").run_async
 --   no_merges: exclude merge commits
 --   reverse: reverse order (oldest first)
 -- callback: function(err, commits) where commits is array of:
---   { hash, short_hash, author, date, date_relative, subject, ref_names, files_changed, insertions, deletions }
+--   { hash, short_hash, author, author_email, date, date_relative,
+--     committer_name, committer_email, commit_date, commit_date_relative,
+--     parents, is_merge, subject, ref_names, files_changed, insertions,
+--     deletions, file_path }
 function M.get_commit_list(range, git_root, opts, callback)
   opts = opts or {}
   local is_single_file = opts.path and opts.path ~= ""
@@ -20,7 +23,7 @@ function M.get_commit_list(range, git_root, opts, callback)
 
   local args = {
     "log",
-    "--pretty=format:%H%x00%h%x00%an%x00%at%x00%ar%x00%s%x00%D%x00",
+    "--pretty=format:%H%x00%h%x00%an%x00%ae%x00%at%x00%ar%x00%cn%x00%ce%x00%ct%x00%cr%x00%P%x00%s%x00%D%x00",
   }
 
   if is_line_range then
@@ -77,15 +80,26 @@ function M.get_commit_list(range, git_root, opts, callback)
         end
 
         local parts = vim.split(line, "\0")
-        if #parts >= 7 then
+        if #parts >= 13 then
+          local parents = {}
+          if parts[11] ~= "" then
+            parents = vim.split(parts[11], " ", { plain = true, trimempty = true })
+          end
           current_commit = {
             hash = parts[1],
             short_hash = parts[2],
             author = parts[3],
-            date = tonumber(parts[4]),
-            date_relative = parts[5],
-            subject = parts[6],
-            ref_names = parts[7] ~= "" and parts[7] or nil,
+            author_email = parts[4],
+            date = tonumber(parts[5]),
+            date_relative = parts[6],
+            committer_name = parts[7],
+            committer_email = parts[8],
+            commit_date = tonumber(parts[9]),
+            commit_date_relative = parts[10],
+            parents = parents,
+            is_merge = #parents > 1,
+            subject = parts[12],
+            ref_names = parts[13] ~= "" and parts[13] or nil,
             files_changed = 0,
             insertions = 0,
             deletions = 0,
@@ -144,6 +158,56 @@ function M.get_commit_list(range, git_root, opts, callback)
     end
 
     callback(nil, commits)
+  end)
+end
+
+-- Full metadata and message body for one commit (async).
+-- callback: function(err, detail) where detail carries the list fields plus
+-- { body, author_email, committer_name, committer_email, commit_date,
+--   committer_date_relative, parents, is_merge }.
+function M.get_commit_detail(commit_hash, git_root, callback)
+  local args = {
+    "show",
+    "-s",
+    "--no-color",
+    "--no-show-signature",
+    "--format=%H%x00%h%x00%an%x00%ae%x00%at%x00%ar%x00%cn%x00%ce%x00%ct%x00%cr%x00%P%x00%D%x00%s%x00%b",
+    commit_hash,
+  }
+  run_git_async(args, { cwd = git_root, no_optional_locks = true }, function(err, output)
+    if err then
+      callback(err, nil)
+      return
+    end
+    local parts = vim.split(output, "\0", { plain = true })
+    if #parts < 14 then
+      callback("Unexpected git show output", nil)
+      return
+    end
+    local parents = {}
+    if parts[11] ~= "" then
+      parents = vim.split(parts[11], " ", { plain = true, trimempty = true })
+    end
+    -- The body follows the 13th separator; later entries belong to it too.
+    local body = table.concat(parts, "\0", 14)
+    body = body:gsub("\r\n", "\n"):gsub("\n+$", "")
+    callback(nil, {
+      hash = parts[1],
+      short_hash = parts[2],
+      author = parts[3],
+      author_email = parts[4],
+      date = tonumber(parts[5]),
+      date_relative = parts[6],
+      committer_name = parts[7],
+      committer_email = parts[8],
+      commit_date = tonumber(parts[9]),
+      committer_date_relative = parts[10],
+      parents = parents,
+      is_merge = #parents > 1,
+      ref_names = parts[12] ~= "" and parts[12] or nil,
+      subject = parts[13],
+      body = body,
+    })
   end)
 end
 

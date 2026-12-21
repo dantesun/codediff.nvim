@@ -130,6 +130,13 @@ function M.setup(history, opts)
     end, "Refresh history")
   end
 
+  -- Commit details popup
+  if history_keymaps.detail then
+    panel_map(history_keymaps.detail, function()
+      require("codediff.ui.history.detail").toggle(history)
+    end, "Show commit details")
+  end
+
   -- Fold keymaps (Vim-style: zo/zO/zc/zC/za/zA/zR/zM — directory nodes only)
   tree_utils.setup_fold_keymaps({
     tree = tree,

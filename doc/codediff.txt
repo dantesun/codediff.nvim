@@ -166,6 +166,20 @@ Options:
                   its parent. Accepts any git revision (HEAD, branch name,
                   commit hash) or WORKING for the current working tree.
 
+History panel display:                            *codediff-history-display*
+
+Commit rows are width-aware. The subject comes first and the date is
+right-aligned; refs, short hash, change stats, file count and author are added
+as the panel gets wider. A narrow panel keeps the subject, compressed refs,
+short hash and a compact relative date (e.g. "2d"). Merge commits are hidden by
+default; set `history.show_merges = true` to include them (marked `M`). The
+panel title notes when the latest `history.limit` commits were capped and
+whether merges are hidden.
+
+Press `K` on a commit or its file to open a detail popup with the full hash
+and refs, author/committer and dates, parents, message body, stats and changed
+files. In the popup, `q` or `<Esc>` closes it and `y` yanks the full hash.
+
 Git merge tool:
 >sh
   git config --global merge.tool codediff
@@ -321,6 +335,16 @@ Setup entry point:
         conflicts = true,
       },
     },
+    history = {
+      position = "bottom",
+      width = 40,
+      height = 15,
+      initial_focus = "history",
+      view_mode = "list",
+      date_format = "%ar",
+      show_merges = false,
+      limit = 100,
+    },
     keymaps = {
       view = {
         quit = "q",
@@ -363,6 +387,7 @@ Setup entry point:
       },
       history = {
         select = "<CR>",
+        detail = "K",
         toggle_view_mode = "i",
         fold_open = "zo",
         fold_open_recursive = "zO",

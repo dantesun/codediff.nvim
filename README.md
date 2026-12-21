@@ -228,6 +228,8 @@ Both methods automatically place the library in the plugin root directory.
       initial_focus = "history",  -- Initial focus: "history", "original", or "modified"
       view_mode = "list",   -- "list" or "tree" for files under commits
       date_format = "%ar",  -- Commit date rendering: "%ar" (default, relative), "%ai" (ISO), "%ad" (git default), or any strftime string (e.g. "%Y/%m/%d %H:%M:%S")
+      show_merges = false,  -- Include merge commits in history (marked with M); false hides them
+      limit = 100,          -- Maximum commits shown when no range is given
     },
 
     -- Keymaps in diff view
@@ -277,6 +279,7 @@ Both methods automatically place the library in the plugin root directory.
       },
       history = {
         select = "<CR>",    -- Select commit/file or toggle expand
+        detail = "K",       -- Show full commit details (metadata, message, files)
         toggle_view_mode = "i",  -- Toggle between 'list' and 'tree' views
         refresh = "R",      -- Refresh history (re-fetch commits)
         -- Fold keymaps (Vim-style, apply to directory nodes only)
@@ -569,7 +572,9 @@ The Explorer lists files as Added (A), Deleted (D), or Modified (M). Select a fi
 
 ### Review History
 
-By default, history shows the latest 100 non-merge commits. Expand a commit to see its changed files, then select a file to compare the commit with its parent.
+By default, history shows the latest 100 non-merge commits. Commit rows are width-aware: the subject comes first and the date is right-aligned; refs, short hash, change stats, file count and author are added as the panel gets wider (a narrow left panel keeps the subject, refs, short hash and a compact date such as `2d`). Titles note when the commit cap was reached or merges are hidden. Set `history.show_merges = true` to include merge commits (marked `M`) and `history.limit` to change the cap.
+
+Press `K` on a commit (or one of its files) to open a detail popup with the full hash and refs, author/committer and dates, parents, message body, stats and changed files; `q` closes it and `y` yanks the full hash. Expand a commit to see its changed files, then select a file to compare the commit with its parent.
 
 ```vim
 " Open recent history
